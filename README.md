@@ -38,3 +38,11 @@ proyecto-wordpress-stack/
 ## Documentación adicional
 
 * Memoria de Pruebas y Rendimiento: docs/pruebas.md
+
+## Copias de seguridad
+
+El proyecto incluye scripts automatizados en `scripts/` para respaldar y restaurar la base de datos MariaDB y `wp-content`:
+
+- **Crear copia manual:** `./scripts/backup.sh` (genera `db_AAAAMMDD-HHMMSS.sql.gz` y `wp-content_AAAAMMDD-HHMMSS.tar.gz` en `backups/` y conserva las últimas 7).
+- **Listar copias:** `./scripts/restore.sh`
+- **Restaurar copia:** `./scripts/restore.sh AAAAMMDD-HHMMSS` (requiere confirmar escribiendo `SI`).
