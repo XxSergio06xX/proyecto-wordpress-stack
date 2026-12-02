@@ -161,3 +161,46 @@ drwxr-xr-x 6 www-data www-data 4096 nov 24 21:36 ..
 ### 6.3. Integración como productor y consumidor
 * **Como productor:** Se añadió el icono social **RSS** apuntando a `/feed/` en la parte de plantilla **Pie** y el enlace `Suscríbete a los eventos` apuntando a `/category/eventos/feed/` en el menú de navegación mediante rutas relativas.
 * **Como consumidor:** Se publicó la página **Noticias del sector** integrando mediante bloques **RSS** el canal externo `https://wordpress.org/news/feed/` (5 elementos, con fecha y extracto) junto con el canal de red local del compañero de clase (`http://<IP-COMPAÑERO>:8080/feed/`).
+
+---
+
+## 7. Actualizaciones controladas por capas (Práctica 5)
+
+Para garantizar una actualización segura y reversible del entorno sin comprometer la disponibilidad ni los datos, se siguió un procedimiento estricto por fases:
+1. **Inventario inicial y respaldo:** Registro de versiones previas, ejecución de `./scripts/backup.sh` en el mismo día y creación de la rama aislada `ra3-actualizacion` mediante `git switch -c ra3-actualizacion`.
+2. **Actualización incremental por capas:** Despliegue escalonado (primero plugins, después imagen PHP de contenedor y finalmente núcleo de WordPress) validando el funcionamiento tras cada paso.
+3. **Verificación de integridad y fusión:** Ejecución de `./wp core verify-checksums` (confirmando que ningún fichero del núcleo había sido alterado) y comprobación funcional del sitio antes de fusionar `ra3-actualizacion` en `ra3-admin`. En caso de fallo, la infraestructura se revierte con `git restore docker-compose.yml` y los datos con `./scripts/restore.sh`.
+
+### 7.1. Inventario de versiones (Antes y Después)
+
+| Capa | Componente | Versión antes | Versión después | Método utilizado |
+| :--- | :--- | :--- | :--- | :--- |
+| **Imágenes Docker** | PHP (`wordpress`) | `7.1-php8.3-fpm` | `7.1-php8.4-fpm` | Cambio de etiqueta en `docker-compose.yml` y `docker compose up -d` |
+| **Imágenes Docker** | WP-CLI (`wpcli`) | `cli-php8.3` | `cli-php8.4` | Cambio de etiqueta en `docker-compose.yml` y `docker compose up -d` |
+| **Núcleo** | WordPress Core | `7.1.x` | `7.1.x` *(última menor)* | `./wp core update --minor` + `./wp core update-db` |
+| **Plugins** | `contact-form-7` | `[versión anterior instalada]` | `[última versión estable]` | `./wp plugin update --all` |
+| **Plugins** | Resto (`flamingo`, `complianz-gdpr`, `simple-history`) | Sin cambios | Última estable | Verificado con `./wp plugin update --all --dry-run` |
+| **Temas** | `twentytwentyfive` / `iaw-hijo` | `1.x` / `1.0` | `1.x` / `1.0` | `./wp theme list` |
+
+### 7.2. Comportamiento de la imagen Docker frente al volumen persistente
+Al actualizar la etiqueta de la imagen de PHP 8.3 a PHP 8.4 y recrear el contenedor, se comprobó que `php -v` mostraba **PHP 8.4.x**, mientras que `./wp core version` mantenía la misma versión previa de WordPress. Esto ocurre porque el *entrypoint* oficial de la imagen Docker de WordPress **solo copia los ficheros del CMS al volumen persistente (`wp-content` / raíz web) si el directorio está vacío**. Cuando el volumen ya contiene una instalación existente, Docker respeta los archivos persistidos para no sobrescribir configuraciones ni contenidos, delegando la actualización del núcleo a WP-CLI (`./wp core update --minor`) o al panel web.
+
+---
+
+## 8. Informes de acceso y auditoría (Nginx + Simple History)
+
+### 8.1. Análisis de registros HTTP (`logs/access.log`) y GoAccess
+Mediante el script automatizado `./scripts/informe-accesos.sh` se procesó el registro combinado de Nginx utilizando herramientas estándar (`awk`, `sort`, `uniq -c`) y la herramienta de analítica **GoAccess** ejecutada en un contenedor efímero (`allinurl/goaccess`), generando un informe visual en `informes/accesos_AAAAMMDD-HHMM.html`.
+
+- **Interpretación de códigos de estado:** Se diferenciaron las peticiones normales (`200 OK`), redirecciones (`301`/`302`), recursos inexistentes (`404 Not Found` generados en pruebas) y los intentos de autenticación sobre `POST /wp-login.php`, donde un código **`200`** indica un inicio de sesión fallido (devuelve el formulario de login) frente a un **`302`**, que confirma un acceso válido con redirección al escritorio.
+- **Métricas obtenidas:** Total de peticiones registradas (`[Nº peticiones]`), direcciones IP únicas (`[Nº IPs]`) e identificación de las IPs origen de los intentos fallidos hacia `/wp-login.php`.
+
+### 8.2. Complementariedad entre los registros de Nginx y Simple History
+Para realizar una auditoría de seguridad y actividad completa es imprescindible combinar ambas fuentes de información, ya que operan en capas distintas y aportan datos complementarios:
+
+| Criterio | Registro de Nginx (`access.log` / GoAccess) | Registro interno (`Simple History`) |
+| :--- | :--- | :--- |
+| **Capa de actuación** | Servidor web / Red (peticiones HTTP/HTTPS). | Aplicación (eventos internos de WordPress). |
+| **Identificación** | Dirección **IP** origen (`$remote_addr`) y navegador (`User-Agent`). | **Usuario autenticado** de WordPress (o nombre de usuario probado en fallos). |
+| **Visibilidad** | Qué URL se pidió, método (`GET`/`POST`), bytes transferidos y código HTTP (`200`, `302`, `404`). | Qué acción exacta se ejecutó dentro del gestor (actualización de *Contact Form 7* de versión X a Y, edición de entradas, cambios de roles). |
+| **Limitación** | No sabe qué usuario hay detrás de una sesión ni qué modificó dentro de la base de datos. | No registra tráfico anónimo, peticiones a archivos estáticos ni errores `404` de escaneos externos. |
