@@ -4,3 +4,6 @@ mysql/
 db_data/
 backups/
 logs/
+
+exportaciones/
+datos/
